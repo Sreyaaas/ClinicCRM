@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { ApiError, handleApiError, parseJsonBody, requireApiUser } from '@/lib/api';
 import { recordAuditLog } from '@/lib/audit';
 import { generateNextInvoiceNumber } from '@/lib/invoice-number';
+import { isValidDayString } from '@/lib/date';
 import { getPlanFeatures } from '@/lib/plans';
 import { prisma } from '@/lib/prisma';
+import { getInvoiceLockKey } from '@/lib/slot-lock';
 
 const prescriptionItemSchema = z.object({
   medicineName: z.string().trim().min(1).max(160),
@@ -69,9 +71,23 @@ export async function POST(request: Request) {
       }
     }
 
+    if (body.branchId) {
+      const branch = await prisma.branch.findFirst({
+        where: { id: body.branchId, clinicId: user.clinicId },
+        select: { id: true },
+      });
+      if (!branch) {
+        throw new ApiError(404, 'Branch not found in your clinic.', 'BRANCH_NOT_FOUND');
+      }
+    }
+
+    if (body.followUpDate && body.followUpDate.trim() !== '' && !isValidDayString(body.followUpDate.trim())) {
+      throw new ApiError(400, 'Invalid follow-up date.', 'INVALID_DATE');
+    }
+
     const parsedFollowUp =
       body.followUpDate && body.followUpDate.trim() !== ''
-        ? new Date(`${body.followUpDate}T10:00:00.000+05:30`)
+        ? new Date(`${body.followUpDate.trim()}T10:00:00.000+05:30`)
         : null;
 
     if (parsedFollowUp && Number.isNaN(parsedFollowUp.getTime())) {
@@ -152,6 +168,8 @@ export async function POST(request: Request) {
           : null;
 
         if (!existingBill) {
+          const invoiceLockKey = getInvoiceLockKey(user.clinicId);
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(${invoiceLockKey}::bigint);`;
           const invoiceNumber = await generateNextInvoiceNumber(tx, user.clinicId);
           await tx.billingRecord.create({
             data: {

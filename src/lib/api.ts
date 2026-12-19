@@ -2,7 +2,7 @@ import 'server-only';
 import { unstable_rethrow } from 'next/navigation';
 import { NextResponse } from 'next/server';
 import { ZodError, type ZodType } from 'zod';
-import type { UserRole } from '@prisma/client';
+import { Prisma, type UserRole } from '@prisma/client';
 import { getSessionUser, type SessionUser } from './auth';
 import { RateLimitError } from './rate-limit';
 import { DemoRestrictionError } from './demo-restriction';
@@ -116,6 +116,27 @@ export function handleApiError(error: unknown): NextResponse {
       },
       { status: 400 }
     );
+  }
+
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P2002') {
+      return NextResponse.json(
+        { error: 'A record with this value already exists.', code: 'CONFLICT' },
+        { status: 409 }
+      );
+    }
+    if (error.code === 'P2023') {
+      return NextResponse.json(
+        { error: 'Invalid record identifier.', code: 'INVALID_ID' },
+        { status: 400 }
+      );
+    }
+    if (error.code === 'P2025') {
+      return NextResponse.json(
+        { error: 'Record not found.', code: 'NOT_FOUND' },
+        { status: 404 }
+      );
+    }
   }
 
   console.error('[API_ERROR]', error);

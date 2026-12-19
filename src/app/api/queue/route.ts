@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { Prisma } from '@prisma/client';
 import { ApiError, handleApiError, parseJsonBody, requireApiUser, requirePlanFeature } from '@/lib/api';
 import { recordAuditLog } from '@/lib/audit';
-import { getIstDayBounds, getIstDayString } from '@/lib/date';
+import { getIstDayBounds, getIstDayString, isValidDayString } from '@/lib/date';
 import { generateNextInvoiceNumber } from '@/lib/invoice-number';
 import { isDoctorRole } from '@/lib/plans';
 import { prisma } from '@/lib/prisma';
-import { getQueueLockKey } from '@/lib/slot-lock';
+import { getInvoiceLockKey, getQueueLockKey } from '@/lib/slot-lock';
 
 const createQueueSchema = z.object({
   patientId: z.string().uuid(),
@@ -38,7 +38,11 @@ export async function GET(request: Request) {
     requirePlanFeature(user, 'queueWorkflow');
 
     const { searchParams } = new URL(request.url);
-    const day = searchParams.get('day') ?? getIstDayString();
+    const rawDay = searchParams.get('day');
+    if (rawDay && !isValidDayString(rawDay)) {
+      throw new ApiError(400, 'Invalid day format. Use YYYY-MM-DD.', 'INVALID_DATE');
+    }
+    const day = rawDay ?? getIstDayString();
     const doctorIdFilter = searchParams.get('doctorId');
     const branchIdFilter = searchParams.get('branchId');
     const { start, end } = getIstDayBounds(day);
@@ -118,7 +122,7 @@ export async function POST(request: Request) {
       throw new ApiError(400, 'Please select a doctor for check-in.', 'DOCTOR_REQUIRED');
     }
 
-    const [patient, doctor] = await Promise.all([
+    const [patient, doctor, branch] = await Promise.all([
       prisma.patient.findFirst({
         where: { id: body.patientId, clinicId: user.clinicId },
         select: { id: true, name: true },
@@ -132,6 +136,12 @@ export async function POST(request: Request) {
         },
         select: { id: true, consultationFee: true },
       }),
+      body.branchId
+        ? prisma.branch.findFirst({
+            where: { id: body.branchId, clinicId: user.clinicId },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
     ]);
 
     if (!patient) {
@@ -139,6 +149,9 @@ export async function POST(request: Request) {
     }
     if (!doctor) {
       throw new ApiError(404, 'Selected doctor not found.', 'DOCTOR_NOT_FOUND');
+    }
+    if (body.branchId && !branch) {
+      throw new ApiError(404, 'Branch not found in your clinic.', 'BRANCH_NOT_FOUND');
     }
 
     const feeAmount = body.feeAmount ?? doctor.consultationFee ?? user.clinic.defaultConsultFee;
@@ -187,6 +200,8 @@ export async function POST(request: Request) {
             },
           });
 
+          const invoiceLockKey = getInvoiceLockKey(user.clinicId);
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(${invoiceLockKey}::bigint);`;
           const invoiceNumber = await generateNextInvoiceNumber(tx, user.clinicId);
           await tx.billingRecord.create({
             data: {

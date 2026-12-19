@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { formatIstDate } from '@/lib/date';
 import type { PrescriptionOcrData } from '@/lib/gemini-ocr';
 import { openNewPatient } from './AppShell';
-import { IconAiBadge, IconAlert, IconCamera, IconChevronRight, IconEdit, IconPatients, IconSearch, IconSparkle, IconTrash, IconUserPlus } from './Icons';
+import { IconAiBadge, IconAlert, IconChevronRight, IconEdit, IconPatients, IconSearch, IconTrash, IconUserPlus } from './Icons';
 import { hasAllergy, patientMeta, usePatientSearch, type PatientListItem } from './patients';
 import { PrescriptionOcrModal } from './PrescriptionOcrModal';
 import { apiJson, Avatar, EmptyState, Modal, PageHeader, Spinner, toast } from './ui';

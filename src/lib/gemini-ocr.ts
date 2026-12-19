@@ -247,13 +247,18 @@ export async function extractPrescriptionWithGemini(params: {
   const rawPrescriptions = Array.isArray(parsed.prescriptions)
     ? (parsed.prescriptions as Array<Record<string, unknown>>)
     : [];
-  const prescriptions: ExtractedPrescriptionItem[] = rawPrescriptions.map((p) => ({
-    medicineName: String(p.medicineName || '').trim(),
-    dosage: normalizeDosage(typeof p.dosage === 'string' ? p.dosage : null),
-    timing: normalizeTiming(typeof p.timing === 'string' ? p.timing : null),
-    durationDays: typeof p.durationDays === 'number' && p.durationDays > 0 ? p.durationDays : 5,
-    instructions: p.instructions ? String(p.instructions).trim() : null,
-  }));
+  const prescriptions: ExtractedPrescriptionItem[] = rawPrescriptions
+    .map((p) => ({
+      medicineName: String(p.medicineName || '').trim().slice(0, 160),
+      dosage: normalizeDosage(typeof p.dosage === 'string' ? p.dosage : null),
+      timing: normalizeTiming(typeof p.timing === 'string' ? p.timing : null),
+      durationDays:
+        typeof p.durationDays === 'number' && Number.isFinite(p.durationDays) && p.durationDays > 0
+          ? Math.min(365, Math.max(1, Math.round(p.durationDays)))
+          : 5,
+      instructions: p.instructions ? String(p.instructions).trim().slice(0, 200) : null,
+    }))
+    .filter((p) => p.medicineName.length > 0);
 
   const rawPatient = (parsed.patient && typeof parsed.patient === 'object'
     ? parsed.patient

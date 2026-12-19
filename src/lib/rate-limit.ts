@@ -19,6 +19,7 @@ export class RateLimitError extends Error {
 
 interface RateLimitRecord {
   timestamps: number[];
+  expiresAt: number;
 }
 
 const store = new Map<string, RateLimitRecord>();
@@ -27,15 +28,13 @@ const store = new Map<string, RateLimitRecord>();
 const CLEANUP_INTERVAL_MS = 5 * 60 * 1000;
 let lastCleanup = Date.now();
 
-function cleanupStaleEntries(windowMs: number) {
+function cleanupStaleEntries() {
   const now = Date.now();
   if (now - lastCleanup < CLEANUP_INTERVAL_MS) return;
   lastCleanup = now;
 
-  const expiry = now - windowMs;
   for (const [key, record] of store.entries()) {
-    record.timestamps = record.timestamps.filter((ts) => ts > expiry);
-    if (record.timestamps.length === 0) {
+    if (record.expiresAt <= now) {
       store.delete(key);
     }
   }
@@ -61,17 +60,21 @@ export function checkRateLimit(
   limit: number,
   windowMs: number
 ): { allowed: boolean; remaining: number; retryAfterSeconds: number } {
-  cleanupStaleEntries(windowMs);
+  cleanupStaleEntries();
 
   const now = Date.now();
   const threshold = now - windowMs;
 
-  const record = store.get(key) ?? { timestamps: [] };
-  const validTimestamps = record.timestamps.filter((ts) => ts > threshold);
+  const record = store.get(key);
+  const validTimestamps = record ? record.timestamps.filter((ts) => ts > threshold) : [];
 
   if (validTimestamps.length >= limit) {
     const oldest = validTimestamps[0];
     const retryAfterSeconds = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    store.set(key, {
+      timestamps: validTimestamps,
+      expiresAt: validTimestamps[validTimestamps.length - 1] + windowMs,
+    });
     return {
       allowed: false,
       remaining: 0,
@@ -80,7 +83,10 @@ export function checkRateLimit(
   }
 
   validTimestamps.push(now);
-  store.set(key, { timestamps: validTimestamps });
+  store.set(key, {
+    timestamps: validTimestamps,
+    expiresAt: now + windowMs,
+  });
 
   return {
     allowed: true,

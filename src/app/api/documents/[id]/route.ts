@@ -26,12 +26,15 @@ export async function DELETE(_req: NextRequest, ctx: RouteContext<'/api/document
       );
     }
 
+    // Delete the DB record first so a DB failure never leaves a broken link to a deleted file
+    await prisma.patientDocument.delete({ where: { id: doc.id } });
+
     await deleteStoredDocument({
       storageProvider: doc.storageProvider,
       storageKey: doc.storageKey,
+    }).catch((err) => {
+      console.error('[DOCUMENT_STORAGE_DELETE_FAILED]', doc.id, err);
     });
-
-    await prisma.patientDocument.delete({ where: { id: doc.id } });
 
     await recordAuditLog({
       clinicId: user.clinicId,

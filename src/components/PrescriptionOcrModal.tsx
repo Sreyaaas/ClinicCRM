@@ -29,8 +29,6 @@ export function PrescriptionOcrModal({
   const [file, setFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<'idle' | 'optimizing' | 'reading' | 'success' | 'error'>('idle');
-  const [statusText, setStatusText] = useState<string>('');
-  const [tokenSavings, setTokenSavings] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [keyMissing, setKeyMissing] = useState(false);
   const [manualKey, setManualKey] = useState('');
@@ -45,8 +43,6 @@ export function PrescriptionOcrModal({
     setFile(null);
     setPreviewUrl(null);
     setStatus('idle');
-    setStatusText('');
-    setTokenSavings(null);
     setErrorMsg(null);
     setKeyMissing(false);
     setExtractedData(null);
@@ -63,18 +59,17 @@ export function PrescriptionOcrModal({
     setKeyMissing(false);
     setFile(selectedFile);
 
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
     const objectUrl = URL.createObjectURL(selectedFile);
     setPreviewUrl(objectUrl);
 
     try {
       setStatus('optimizing');
-      setStatusText('Analysing…');
 
       const opt = await optimizePrescriptionImage(selectedFile, 1600, 0.85);
       setOptimizedFile(opt.file);
 
       setStatus('reading');
-      setStatusText('Analysing…');
 
       const res = await fetch('/api/ocr/prescription', {
         method: 'POST',
@@ -92,13 +87,12 @@ export function PrescriptionOcrModal({
       if (!res.ok) {
         if (json.code === 'GEMINI_KEY_MISSING') {
           setKeyMissing(true);
-          throw new Error('API key is not configured. Please contact support or enter a key below.');
+          throw new Error('Prescription scanning is temporarily unavailable. Please contact support.');
         }
         throw new Error(json.error || 'Failed to read prescription');
       }
 
       setStatus('success');
-      setStatusText('Prescription analysed');
       setExtractedData(json.data);
       toast('Prescription details imported');
     } catch (err) {
@@ -174,7 +168,6 @@ export function PrescriptionOcrModal({
     };
 
     setStatus('success');
-    setStatusText('Loaded sample prescription');
     setExtractedData(demoData);
   }
 

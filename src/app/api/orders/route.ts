@@ -15,6 +15,9 @@ const createOrderSchema = z.object({
   amount: z.number().int().min(0).max(50000).default(0),
 });
 
+const ALLOWED_ORDER_STATUSES = ['ORDERED', 'IN_PROGRESS', 'READY', 'DISPENSED', 'CANCELLED'] as const;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function GET(request: Request) {
   try {
     const user = await requireApiUser();
@@ -23,11 +26,18 @@ export async function GET(request: Request) {
     const patientId = searchParams.get('patientId');
     const status = searchParams.get('status');
 
+    if (patientId && !UUID_RE.test(patientId)) {
+      throw new ApiError(400, 'Invalid patientId.', 'INVALID_ID');
+    }
+    if (status && !ALLOWED_ORDER_STATUSES.includes(status as (typeof ALLOWED_ORDER_STATUSES)[number])) {
+      throw new ApiError(400, 'Invalid order status filter.', 'INVALID_STATUS');
+    }
+
     const orders = await prisma.clinicalOrder.findMany({
       where: {
         clinicId: user.clinicId,
         ...(patientId ? { patientId } : {}),
-        ...(status ? { status: status as 'ORDERED' | 'IN_PROGRESS' | 'READY' | 'DISPENSED' | 'CANCELLED' } : {}),
+        ...(status ? { status: status as (typeof ALLOWED_ORDER_STATUSES)[number] } : {}),
       },
       orderBy: { createdAt: 'desc' },
       take: 60,
@@ -54,18 +64,32 @@ export async function POST(request: Request) {
       throw new ApiError(400, 'Please specify ordering doctor.', 'DOCTOR_REQUIRED');
     }
 
-    const patient = await prisma.patient.findFirst({
-      where: { id: body.patientId, clinicId: user.clinicId },
-      select: { id: true, name: true },
-    });
+    const [patient, doctor, visit] = await Promise.all([
+      prisma.patient.findFirst({
+        where: { id: body.patientId, clinicId: user.clinicId },
+        select: { id: true, name: true },
+      }),
+      prisma.user.findFirst({
+        where: { id: doctorId, clinicId: user.clinicId, role: { in: ['OWNER_DOCTOR', 'DOCTOR'] } },
+        select: { id: true },
+      }),
+      body.visitId
+        ? prisma.visit.findFirst({
+            where: { id: body.visitId, clinicId: user.clinicId, patientId: body.patientId },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
     if (!patient) throw new ApiError(404, 'Patient not found.', 'PATIENT_NOT_FOUND');
+    if (!doctor) throw new ApiError(404, 'Doctor not found in your clinic.', 'DOCTOR_NOT_FOUND');
+    if (body.visitId && !visit) throw new ApiError(404, 'Linked visit not found for this patient.', 'VISIT_NOT_FOUND');
 
     const order = await prisma.clinicalOrder.create({
       data: {
         clinicId: user.clinicId,
         patientId: patient.id,
         visitId: body.visitId ?? null,
-        doctorId,
+        doctorId: doctor.id,
         orderType: body.orderType,
         itemName: body.itemName,
         instructions: body.instructions || null,

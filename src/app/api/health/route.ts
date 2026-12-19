@@ -21,7 +21,6 @@ export async function GET() {
     await prisma.$queryRaw`SELECT 1`;
     const queryDurationMs = Date.now() - start;
     const rawDbUrl = process.env.DATABASE_URL || '';
-    const maskedDbUrl = rawDbUrl.replace(/:([^:@]+)@/, ':***@');
     const isPgBouncer = rawDbUrl.includes(':6543') || rawDbUrl.includes('pgbouncer=true');
 
     return NextResponse.json(
@@ -35,12 +34,10 @@ export async function GET() {
             status: 'UP',
             latencyMs: queryDurationMs,
             pooler: isPgBouncer ? 'pgbouncer_transaction_pooler' : 'direct',
-            target: maskedDbUrl,
           },
           storage: {
             provider: storageProvider,
             configured: storageProvider === 'b2' ? isB2Configured : true,
-            bucket: process.env.B2_BUCKET ? `${process.env.B2_BUCKET.slice(0, 3)}***` : 'local',
           },
           aiOcr: {
             service: 'Google Gemini',
@@ -64,8 +61,6 @@ export async function GET() {
   } catch (error) {
     console.error('[HEALTH_CHECK_FAILED]', error);
     const queryDurationMs = Date.now() - start;
-    const rawDbUrl = process.env.DATABASE_URL || '';
-    const maskedDbUrl = rawDbUrl.replace(/:([^:@]+)@/, ':***@');
 
     return NextResponse.json(
       {
@@ -77,17 +72,17 @@ export async function GET() {
           database: {
             status: 'DOWN',
             latencyMs: queryDurationMs,
-            error: error instanceof Error ? error.message : String(error),
-            target: maskedDbUrl,
           },
           storage: {
             provider: storageProvider,
             configured: storageProvider === 'b2' ? isB2Configured : true,
           },
           aiOcr: {
+            service: 'Google Gemini',
             configured: isGeminiConfigured,
           },
           email: {
+            service: 'Resend',
             configured: isResendConfigured,
           },
           supabaseMode: infra.supabaseMode,

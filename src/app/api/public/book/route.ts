@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ApiError, handleApiError, parseJsonBody } from '@/lib/api';
 import { assertRateLimit } from '@/lib/rate-limit';
+import { isValidDayString } from '@/lib/date';
 import { generateNextPatientCode } from '@/lib/patient-code';
 import { getPlanFeatures, isSubscriptionActive } from '@/lib/plans';
 import { prisma } from '@/lib/prisma';
@@ -68,9 +69,16 @@ export async function POST(request: Request) {
     });
     if (!doctor) throw new ApiError(404, 'Selected doctor is not available.', 'DOCTOR_NOT_FOUND');
 
+    if (!isValidDayString(body.day)) {
+      throw new ApiError(400, 'Invalid booking date.', 'INVALID_DATETIME');
+    }
+
     const scheduledAt = new Date(`${body.day}T${body.time}:00.000+05:30`);
     if (Number.isNaN(scheduledAt.getTime())) {
       throw new ApiError(400, 'Invalid date or time slot.', 'INVALID_DATETIME');
+    }
+    if (scheduledAt.getTime() < Date.now() - 15 * 60 * 1000) {
+      throw new ApiError(400, 'Please select an upcoming time slot.', 'SLOT_IN_PAST');
     }
 
     const lockKey = getSlotLockKey(doctor.id, scheduledAt);

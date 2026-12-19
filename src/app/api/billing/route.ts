@@ -2,10 +2,11 @@ import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ApiError, handleApiError, parseJsonBody, requireApiUser, requirePlanFeature } from '@/lib/api';
 import { recordAuditLog } from '@/lib/audit';
-import { getIstDayBounds, getIstDayString } from '@/lib/date';
+import { getIstDayBounds, getIstDayString, isValidDayString } from '@/lib/date';
 import { generateNextInvoiceNumber } from '@/lib/invoice-number';
 import { getPlanFeatures } from '@/lib/plans';
 import { prisma } from '@/lib/prisma';
+import { getInvoiceLockKey } from '@/lib/slot-lock';
 
 const lineItemSchema = z.object({
   label: z.string().trim().min(1).max(120),
@@ -35,7 +36,11 @@ export async function GET(request: Request) {
     requirePlanFeature(user, 'billing');
 
     const { searchParams } = new URL(request.url);
-    const day = searchParams.get('day') ?? getIstDayString();
+    const rawDay = searchParams.get('day');
+    if (rawDay && !isValidDayString(rawDay)) {
+      throw new ApiError(400, 'Invalid day format. Use YYYY-MM-DD.', 'INVALID_DATE');
+    }
+    const day = rawDay ?? getIstDayString();
     const { start, end } = getIstDayBounds(day);
 
     const [records, expenses] = await Promise.all([
@@ -155,6 +160,38 @@ export async function POST(request: Request) {
     if (!patient) throw new ApiError(404, 'Patient not found.', 'PATIENT_NOT_FOUND');
     if (!doctor) throw new ApiError(404, 'Doctor not found.', 'DOCTOR_NOT_FOUND');
 
+    // Enforce strict tenant isolation on optional foreign keys
+    const [validVisit, validQueue, validBranch] = await Promise.all([
+      body.visitId
+        ? prisma.visit.findFirst({
+            where: { id: body.visitId, clinicId: user.clinicId, patientId: patient.id },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      body.queueEntryId
+        ? prisma.queueEntry.findFirst({
+            where: { id: body.queueEntryId, clinicId: user.clinicId, patientId: patient.id },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+      body.branchId
+        ? prisma.branch.findFirst({
+            where: { id: body.branchId, clinicId: user.clinicId },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
+    ]);
+
+    if (body.visitId && !validVisit) {
+      throw new ApiError(404, 'Linked visit not found for this patient.', 'VISIT_NOT_FOUND');
+    }
+    if (body.queueEntryId && !validQueue) {
+      throw new ApiError(404, 'Linked queue entry not found for this patient.', 'QUEUE_NOT_FOUND');
+    }
+    if (body.branchId && !validBranch) {
+      throw new ApiError(404, 'Branch not found in your clinic.', 'BRANCH_NOT_FOUND');
+    }
+
     const normalizedItems =
       body.lineItems && body.lineItems.length > 0
         ? body.lineItems.map((i) => ({ ...i, total: i.qty * i.unitPrice }))
@@ -178,6 +215,8 @@ export async function POST(request: Request) {
     const netAmount = taxable + gstAmount;
 
     const record = await prisma.$transaction(async (tx) => {
+      const invoiceLockKey = getInvoiceLockKey(user.clinicId);
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${invoiceLockKey}::bigint);`;
       const invoiceNumber = await generateNextInvoiceNumber(tx, user.clinicId);
       return tx.billingRecord.create({
         data: {

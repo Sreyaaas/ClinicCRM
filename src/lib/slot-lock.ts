@@ -30,3 +30,17 @@ export function getQueueLockKey(clinicId: string, doctorId: string, queueDay: st
   return hash;
 }
 
+/**
+ * Computes a deterministic integer lock key for a clinic's invoice number sequence.
+ * Prevents duplicate invoice numbers when multiple bills are created concurrently.
+ */
+export function getInvoiceLockKey(clinicId: string): number {
+  const keyStr = `invoice:${clinicId}`;
+  let hash = 0;
+  for (let i = 0; i < keyStr.length; i++) {
+    hash = (hash << 5) - hash + keyStr.charCodeAt(i);
+    hash |= 0; // Convert to signed 32-bit integer
+  }
+  return hash;
+}
+

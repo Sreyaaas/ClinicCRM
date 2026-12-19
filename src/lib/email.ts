@@ -39,7 +39,7 @@ export async function sendPasswordResetEmail(params: {
       Hello ${escapeHtml(params.userName)}, we received a request to reset the password for your Nadi clinic account.
     </p>
     <div style="margin: 28px 0;">
-      <a href="${params.resetUrl}" style="display: inline-block; background: #ea580c; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 8px;">
+      <a href="${escapeHtml(params.resetUrl)}" style="display: inline-block; background: #ea580c; color: #ffffff; text-decoration: none; font-size: 14px; font-weight: 600; padding: 12px 24px; border-radius: 8px;">
         Reset password &rarr;
       </a>
     </div>
@@ -49,7 +49,7 @@ export async function sendPasswordResetEmail(params: {
     <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 24px 0;" />
     <p style="font-size: 11px; color: #9ca3af; margin: 0;">
       Button not working? Copy and paste this link in your browser:<br/>
-      <a href="${params.resetUrl}" style="color: #ea580c; word-break: break-all;">${params.resetUrl}</a>
+      <a href="${escapeHtml(params.resetUrl)}" style="color: #ea580c; word-break: break-all;">${escapeHtml(params.resetUrl)}</a>
     </p>
   </div>
 </body>

@@ -5,6 +5,7 @@ import { ApiError, handleApiError, parseJsonBody, requireApiUser } from '@/lib/a
 import { recordAuditLog } from '@/lib/audit';
 import { assertDemoPatientDeleteAllowed } from '@/lib/demo-restriction';
 import { prisma } from '@/lib/prisma';
+import { deleteStoredDocument } from '@/lib/storage/router';
 
 const updatePatientSchema = z.object({
   name: z.string().trim().min(1).max(120).optional(),
@@ -69,20 +70,23 @@ export async function GET(_req: NextRequest, ctx: RouteContext<'/api/patients/[i
       throw new ApiError(404, 'Patient not found.', 'PATIENT_NOT_FOUND');
     }
 
-    const familyMembers = await prisma.patient.findMany({
-      where: {
-        clinicId: user.clinicId,
-        phone: patient.phone,
-        id: { not: patient.id },
-      },
-      select: {
-        id: true,
-        patientCode: true,
-        name: true,
-        ageYears: true,
-        gender: true,
-      },
-    });
+    const familyMembers =
+      patient.phone && patient.phone !== '0000000000'
+        ? await prisma.patient.findMany({
+            where: {
+              clinicId: user.clinicId,
+              phone: patient.phone,
+              id: { not: patient.id },
+            },
+            select: {
+              id: true,
+              patientCode: true,
+              name: true,
+              ageYears: true,
+              gender: true,
+            },
+          })
+        : [];
 
     return NextResponse.json({ patient, familyMembers });
   } catch (error) {
@@ -130,9 +134,25 @@ export async function DELETE(_request: NextRequest, ctx: RouteContext<'/api/pati
 
     assertDemoPatientDeleteAllowed(user, existing.patientCode);
 
+    const docsToDelete = await prisma.patientDocument.findMany({
+      where: { patientId: existing.id, clinicId: user.clinicId },
+      select: { id: true, storageProvider: true, storageKey: true },
+    });
+
     await prisma.patient.delete({
       where: { id: existing.id },
     });
+
+    if (docsToDelete.length > 0) {
+      await Promise.allSettled(
+        docsToDelete.map((d) =>
+          deleteStoredDocument({
+            storageProvider: d.storageProvider,
+            storageKey: d.storageKey,
+          })
+        )
+      );
+    }
 
     await recordAuditLog({
       clinicId: user.clinicId,

@@ -7,6 +7,7 @@ import { getIstDayString } from '@/lib/date';
 import { generateNextInvoiceNumber } from '@/lib/invoice-number';
 import { getPlanFeatures } from '@/lib/plans';
 import { prisma } from '@/lib/prisma';
+import { getInvoiceLockKey, getQueueLockKey } from '@/lib/slot-lock';
 
 const patchAppointmentSchema = z.object({
   status: z.enum(['SCHEDULED', 'CONFIRMED', 'CHECKED_IN', 'COMPLETED', 'CANCELLED', 'NO_SHOW']).optional(),
@@ -45,6 +46,17 @@ export async function PATCH(
 
       const queueDay = getIstDayString();
       const updated = await prisma.$transaction(async (tx) => {
+        const queueLockKey = getQueueLockKey(user.clinicId, existing.doctorId, queueDay);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${queueLockKey}::bigint);`;
+
+        const freshAppt = await tx.appointment.findFirst({
+          where: { id: existing.id, clinicId: user.clinicId },
+          select: { queueEntryId: true },
+        });
+        if (freshAppt?.queueEntryId) {
+          throw new ApiError(409, 'Patient is already checked into the live queue.', 'ALREADY_QUEUED');
+        }
+
         const last = await tx.queueEntry.findFirst({
           where: { clinicId: user.clinicId, doctorId: existing.doctorId, queueDay },
           orderBy: { tokenNumber: 'desc' },
@@ -66,6 +78,8 @@ export async function PATCH(
         });
 
         const feeAmount = existing.doctor.consultationFee ?? user.clinic.defaultConsultFee;
+        const invoiceLockKey = getInvoiceLockKey(user.clinicId);
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(${invoiceLockKey}::bigint);`;
         const invoiceNumber = await generateNextInvoiceNumber(tx, user.clinicId);
         await tx.billingRecord.create({
           data: {

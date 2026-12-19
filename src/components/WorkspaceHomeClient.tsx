@@ -11,7 +11,6 @@ import {
   IconAiBadge,
   IconAlert,
   IconCalendar,
-  IconCamera,
   IconCheck,
   IconChevronLeft,
   IconChevronRight,
@@ -22,7 +21,6 @@ import {
   IconPlay,
   IconQueueTv,
   IconRefresh,
-  IconSparkle,
   IconStethoscope,
   IconUserPlus,
 } from './Icons';

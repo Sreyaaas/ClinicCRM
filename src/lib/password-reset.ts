@@ -2,7 +2,11 @@ import { SignJWT, jwtVerify, decodeJwt } from 'jose';
 import { prisma } from './prisma';
 
 function getResetSecret(passwordHash: string): Uint8Array {
-  const base = process.env.SESSION_SECRET || 'dev-only-clinic-crm-secret-change-in-prod';
+  const rawSecret = process.env.SESSION_SECRET;
+  if ((!rawSecret || rawSecret.length < 16) && process.env.NODE_ENV === 'production') {
+    throw new Error('SESSION_SECRET must be set to at least 16 characters in production.');
+  }
+  const base = rawSecret && rawSecret.length >= 16 ? rawSecret : 'dev-only-clinic-crm-secret-change-in-prod';
   return new TextEncoder().encode(`${base}:${passwordHash}`);
 }
 
@@ -29,7 +33,7 @@ export async function verifyResetTokenSignature(
 ): Promise<{ userId: string; email: string } | null> {
   try {
     const secret = getResetSecret(passwordHash);
-    const { payload } = await jwtVerify(token, secret);
+    const { payload } = await jwtVerify(token, secret, { algorithms: ['HS256'] });
 
     if (!payload.sub || payload.purpose !== 'password_reset' || typeof payload.email !== 'string') {
       return null;

@@ -15,12 +15,21 @@ export function getIstDayString(date: Date = new Date()): string {
   return `${year}-${month}-${day}`;
 }
 
+/** Returns true if dayString is a real YYYY-MM-DD calendar date (rejects 2026-02-31, etc.). */
+export function isValidDayString(dayString: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dayString)) return false;
+  const [y, m, d] = dayString.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 export function getIstDayBounds(dayString: string = getIstDayString()): {
   start: Date;
   end: Date;
 } {
-  const start = new Date(`${dayString}T00:00:00.000+05:30`);
-  const end = new Date(`${dayString}T23:59:59.999+05:30`);
+  const safeDay = isValidDayString(dayString) ? dayString : getIstDayString();
+  const start = new Date(`${safeDay}T00:00:00.000+05:30`);
+  const end = new Date(`${safeDay}T23:59:59.999+05:30`);
   return { start, end };
 }
 

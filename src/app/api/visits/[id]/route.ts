@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { ApiError, handleApiError, parseJsonBody, requireApiUser } from '@/lib/api';
+import { recordAuditLog } from '@/lib/audit';
+import { isValidDayString } from '@/lib/date';
 import { isDoctorRole } from '@/lib/plans';
 import { prisma } from '@/lib/prisma';
 
@@ -39,6 +41,23 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<'/api/visits
       throw new ApiError(403, 'Only doctors can edit clinical visit details.', 'FORBIDDEN');
     }
 
+    let parsedFollowUp: Date | null | undefined = undefined;
+    if (body.followUpDate !== undefined) {
+      const trimmed = body.followUpDate?.trim() ?? '';
+      if (!trimmed) {
+        parsedFollowUp = null;
+      } else {
+        if (!isValidDayString(trimmed)) {
+          throw new ApiError(400, 'Invalid follow-up date.', 'INVALID_DATE');
+        }
+        const dt = new Date(`${trimmed}T10:00:00.000+05:30`);
+        if (Number.isNaN(dt.getTime())) {
+          throw new ApiError(400, 'Invalid follow-up date.', 'INVALID_DATE');
+        }
+        parsedFollowUp = dt;
+      }
+    }
+
     const visit = await prisma.visit.update({
       where: { id: existing.id },
       data: {
@@ -47,15 +66,21 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<'/api/visits
         ...(body.chiefComplaint !== undefined ? { chiefComplaint: body.chiefComplaint } : {}),
         ...(body.diagnosis !== undefined ? { diagnosis: body.diagnosis } : {}),
         ...(body.clinicalNotes !== undefined ? { clinicalNotes: body.clinicalNotes } : {}),
-        ...(body.followUpDate !== undefined
-          ? {
-              followUpDate: body.followUpDate
-                ? new Date(`${body.followUpDate}T10:00:00.000+05:30`)
-                : null,
-            }
-          : {}),
+        ...(parsedFollowUp !== undefined ? { followUpDate: parsedFollowUp } : {}),
       },
     });
+
+    if (hasClinicalEdits) {
+      await recordAuditLog({
+        clinicId: user.clinicId,
+        actorUserId: user.id,
+        actorName: user.name,
+        action: 'VISIT_UPDATED',
+        entityType: 'Visit',
+        entityId: visit.id,
+        summary: `Updated clinical details on visit ${visit.id.slice(0, 8)}`,
+      });
+    }
 
     return NextResponse.json({ visit });
   } catch (error) {

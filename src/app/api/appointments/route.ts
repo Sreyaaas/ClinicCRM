@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ApiError, handleApiError, parseJsonBody, requireApiUser, requirePlanFeature } from '@/lib/api';
-import { getIstDayBounds, getIstDayString } from '@/lib/date';
+import { getIstDayBounds, getIstDayString, isValidDayString } from '@/lib/date';
 import { isDoctorRole } from '@/lib/plans';
 import { prisma } from '@/lib/prisma';
 import { getSlotLockKey } from '@/lib/slot-lock';
@@ -23,7 +23,11 @@ export async function GET(request: Request) {
     requirePlanFeature(user, 'appointments');
 
     const { searchParams } = new URL(request.url);
-    const day = searchParams.get('day') ?? getIstDayString();
+    const rawDay = searchParams.get('day');
+    if (rawDay && !isValidDayString(rawDay)) {
+      throw new ApiError(400, 'Invalid day format. Use YYYY-MM-DD.', 'INVALID_DATE');
+    }
+    const day = rawDay ?? getIstDayString();
     const doctorId = searchParams.get('doctorId');
     const branchId = searchParams.get('branchId');
     const { start, end } = getIstDayBounds(day);
@@ -71,12 +75,16 @@ export async function POST(request: Request) {
       throw new ApiError(400, 'Please select a doctor.', 'DOCTOR_REQUIRED');
     }
 
+    if (!isValidDayString(body.day)) {
+      throw new ApiError(400, 'Invalid appointment date.', 'INVALID_DATETIME');
+    }
+
     const scheduledAt = new Date(`${body.day}T${body.time}:00.000+05:30`);
     if (Number.isNaN(scheduledAt.getTime())) {
       throw new ApiError(400, 'Invalid date or time.', 'INVALID_DATETIME');
     }
 
-    const [patient, doctor] = await Promise.all([
+    const [patient, doctor, branch] = await Promise.all([
       prisma.patient.findFirst({
         where: { id: body.patientId, clinicId: user.clinicId },
         select: { id: true, name: true },
@@ -85,10 +93,17 @@ export async function POST(request: Request) {
         where: { id: targetDoctorId, clinicId: user.clinicId, isActive: true, role: { in: ['OWNER_DOCTOR', 'DOCTOR'] } },
         select: { id: true },
       }),
+      body.branchId
+        ? prisma.branch.findFirst({
+            where: { id: body.branchId, clinicId: user.clinicId },
+            select: { id: true },
+          })
+        : Promise.resolve(null),
     ]);
 
     if (!patient) throw new ApiError(404, 'Patient not found.', 'PATIENT_NOT_FOUND');
     if (!doctor) throw new ApiError(404, 'Doctor not found.', 'DOCTOR_NOT_FOUND');
+    if (body.branchId && !branch) throw new ApiError(404, 'Branch not found in your clinic.', 'BRANCH_NOT_FOUND');
 
     const lockKey = getSlotLockKey(doctor.id, scheduledAt);
 

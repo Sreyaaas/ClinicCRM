@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { ApiError, handleApiError, parseJsonBody, requireApiUser } from '@/lib/api';
+import { isValidDayString } from '@/lib/date';
 import { assertRateLimit } from '@/lib/rate-limit';
 import { prisma } from '@/lib/prisma';
 import { isAllowedDocumentMime } from '@/lib/storage/router';
@@ -43,7 +44,12 @@ export async function POST(request: Request) {
     }
 
     const expectedPrefix = `clinics/${user.clinicId}/patients/${body.patientId}/`;
-    if (!body.storageKey.startsWith(expectedPrefix)) {
+    if (
+      !body.storageKey.startsWith(expectedPrefix) ||
+      body.storageKey.includes('..') ||
+      body.storageKey.includes('\\') ||
+      /[\x00-\x1f]/.test(body.storageKey)
+    ) {
       throw new ApiError(403, 'Storage key does not match your clinic/patient scope.', 'INVALID_KEY');
     }
 
@@ -65,9 +71,13 @@ export async function POST(request: Request) {
       }
     }
 
+    if (body.reportDate && body.reportDate.trim() !== '' && !isValidDayString(body.reportDate.trim())) {
+      throw new ApiError(400, 'Invalid report date.', 'INVALID_DATE');
+    }
+
     const parsedDate =
       body.reportDate && body.reportDate.trim() !== ''
-        ? new Date(`${body.reportDate}T12:00:00.000+05:30`)
+        ? new Date(`${body.reportDate.trim()}T12:00:00.000+05:30`)
         : new Date();
 
     if (Number.isNaN(parsedDate.getTime())) {

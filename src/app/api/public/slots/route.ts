@@ -1,7 +1,9 @@
 import { NextResponse } from 'next/server';
 import { handleApiError } from '@/lib/api';
-import { getIstHhmm } from '@/lib/date';
+import { getIstHhmm, isValidDayString } from '@/lib/date';
 import { prisma } from '@/lib/prisma';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(request: Request) {
   try {
@@ -10,7 +12,7 @@ export async function GET(request: Request) {
     const doctorId = searchParams.get('doctorId')?.trim();
     const day = searchParams.get('day')?.trim(); // YYYY-MM-DD
 
-    if (!clinicSlug || !doctorId || !day || !/^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    if (!clinicSlug || !doctorId || !UUID_RE.test(doctorId) || !day || !isValidDayString(day)) {
       return NextResponse.json({ bookedTimes: [] });
     }
 

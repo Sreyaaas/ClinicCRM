@@ -1,4 +1,6 @@
+import { randomBytes } from 'node:crypto';
 import { NextResponse } from 'next/server';
+import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { createUserSession } from '@/lib/auth';
 import { ApiError, handleApiError, parseJsonBody } from '@/lib/api';
@@ -25,7 +27,7 @@ function toSlug(name: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 40);
-  const suffix = Math.random().toString(36).slice(2, 6);
+  const suffix = randomBytes(4).toString('hex');
   return `${base || 'clinic'}-${suffix}`;
 }
 
@@ -55,8 +57,9 @@ export async function POST(request: Request) {
     const plan = PLAN_DEFAULTS[body.planTier];
     const fee = body.consultationFee ?? 200;
 
-    const result = await prisma.$transaction(async (tx) => {
-      const clinic = await tx.clinic.create({
+    const runRegistration = async () =>
+      prisma.$transaction(async (tx) => {
+        const clinic = await tx.clinic.create({
         data: {
           name: body.clinicName,
           slug: toSlug(body.clinicName),
@@ -172,6 +175,25 @@ export async function POST(request: Request) {
 
       return { clinic, user };
     });
+
+    let result: Awaited<ReturnType<typeof runRegistration>> | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        result = await runRegistration();
+        break;
+      } catch (err) {
+        const isSlugConflict =
+          err instanceof Prisma.PrismaClientKnownRequestError &&
+          err.code === 'P2002' &&
+          Array.isArray(err.meta?.target) &&
+          err.meta.target.includes('slug');
+        if (isSlugConflict && attempt < 2) continue;
+        throw err;
+      }
+    }
+    if (!result) {
+      throw new ApiError(500, 'Could not register clinic right now. Please retry.', 'REGISTER_FAILED');
+    }
 
     await createUserSession(result.user.id, result.clinic.id);
 

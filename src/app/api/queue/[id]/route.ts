@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
-import { ApiError, handleApiError, parseJsonBody, requireApiUser } from '@/lib/api';
+import { ApiError, handleApiError, parseJsonBody, requireApiUser, requirePlanFeature } from '@/lib/api';
 import { prisma } from '@/lib/prisma';
 
 const updateQueueSchema = z.object({
@@ -23,6 +23,7 @@ const updateQueueSchema = z.object({
 export async function PATCH(request: NextRequest, ctx: RouteContext<'/api/queue/[id]'>) {
   try {
     const user = await requireApiUser({ requireActiveSub: true });
+    requirePlanFeature(user, 'queueWorkflow');
     const { id } = await ctx.params;
     const body = await parseJsonBody(request, updateQueueSchema);
 

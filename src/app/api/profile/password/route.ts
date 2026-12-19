@@ -5,6 +5,7 @@ import { recordAuditLog } from '@/lib/audit';
 import { assertDemoMutationAllowed } from '@/lib/demo-restriction';
 import { hashPassword, verifyPassword } from '@/lib/password';
 import { prisma } from '@/lib/prisma';
+import { assertRateLimit } from '@/lib/rate-limit';
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1),
@@ -15,6 +16,13 @@ export async function POST(request: Request) {
   try {
     const user = await requireApiUser();
     assertDemoMutationAllowed(user, 'Changing account passwords');
+    assertRateLimit(request, {
+      action: 'change_password',
+      limit: 10,
+      windowMs: 15 * 60 * 1000,
+      customKey: user.id,
+      message: 'Too many password change attempts. Please wait a few minutes.',
+    });
     const body = await parseJsonBody(request, changePasswordSchema);
 
     const dbUser = await prisma.user.findUnique({

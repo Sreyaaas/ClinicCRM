@@ -11,6 +11,22 @@ const forgotPasswordSchema = z.object({
   email: z.string().trim().email().toLowerCase(),
 });
 
+function getTrustedOrigin(request: Request): string {
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim();
+  if (configured) {
+    return configured.replace(/\/+$/, '');
+  }
+  const prodHost = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (prodHost) {
+    return `https://${prodHost.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`;
+  }
+  const vercelHost = process.env.VERCEL_URL?.trim();
+  if (vercelHost) {
+    return `https://${vercelHost.replace(/^https?:\/\//, '').replace(/\/+$/, '')}`;
+  }
+  return new URL(request.url).origin;
+}
+
 export async function POST(request: Request) {
   try {
     assertRateLimit(request, {
@@ -27,25 +43,19 @@ export async function POST(request: Request) {
       select: { id: true, name: true, email: true, passwordHash: true, isActive: true },
     });
 
-    // If user does not exist, return generic success to prevent email enumeration
-    if (!user || !user.isActive) {
+    // Return generic success for missing, inactive, or demo accounts to prevent email enumeration
+    if (!user || !user.isActive || isDemoUser(user)) {
       return NextResponse.json({
         ok: true,
         message: 'If an account exists with this email, a reset link has been sent.',
       });
     }
 
-    if (isDemoUser(user)) {
-      throw new ApiError(400, 'Demo accounts cannot reset passwords.', 'DEMO_RESTRICTED');
-    }
-
     const token = await createPasswordResetToken(user);
 
-    // Determine request origin for the reset URL
-    const url = new URL(request.url);
-    const host = request.headers.get('x-forwarded-host') || request.headers.get('host') || url.host;
-    const proto = request.headers.get('x-forwarded-proto') || (process.env.NODE_ENV === 'production' ? 'https' : 'http');
-    const resetUrl = `${proto}://${host}/reset-password?token=${encodeURIComponent(token)}`;
+    // Always build reset URL from a trusted server origin (prevents Host header poisoning)
+    const origin = getTrustedOrigin(request);
+    const resetUrl = `${origin}/reset-password?token=${encodeURIComponent(token)}`;
 
     const emailResult = await sendPasswordResetEmail({
       to: user.email,
@@ -54,7 +64,7 @@ export async function POST(request: Request) {
     });
 
     if (!emailResult.ok) {
-      throw new ApiError(500, emailResult.error || 'Failed to dispatch reset email.', 'EMAIL_SEND_FAILED');
+      throw new ApiError(500, 'Unable to send reset email right now. Please try again later.', 'EMAIL_SEND_FAILED');
     }
 
     return NextResponse.json({

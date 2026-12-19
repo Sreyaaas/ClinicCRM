@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { ApiError, handleApiError, parseJsonBody, requireApiUser } from '@/lib/api';
+import { assertDemoMutationAllowed } from '@/lib/demo-restriction';
 import { isDoctorRole } from '@/lib/plans';
 import { prisma } from '@/lib/prisma';
 
@@ -17,6 +18,7 @@ export async function PATCH(request: NextRequest, ctx: RouteContext<'/api/team/[
       roles: ['OWNER_DOCTOR'],
       requireActiveSub: true,
     });
+    assertDemoMutationAllowed(user, 'Modifying team members');
     const { id } = await ctx.params;
     const body = await parseJsonBody(request, updateMemberSchema);
 

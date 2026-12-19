@@ -152,14 +152,17 @@ export async function POST(request: Request) {
       summary: `Created patient ${createdPatient.name} (${createdPatient.patientCode})`,
     });
 
-    const familyMatches = await prisma.patient.findMany({
-      where: {
-        clinicId: user.clinicId,
-        phone: createdPatient.phone,
-        id: { not: createdPatient.id },
-      },
-      select: { id: true, name: true, ageYears: true, patientCode: true },
-    });
+    const familyMatches =
+      createdPatient.phone && createdPatient.phone !== '0000000000'
+        ? await prisma.patient.findMany({
+            where: {
+              clinicId: user.clinicId,
+              phone: createdPatient.phone,
+              id: { not: createdPatient.id },
+            },
+            select: { id: true, name: true, ageYears: true, patientCode: true },
+          })
+        : [];
 
     return NextResponse.json({ patient: createdPatient, familyMatches }, { status: 201 });
   } catch (error) {

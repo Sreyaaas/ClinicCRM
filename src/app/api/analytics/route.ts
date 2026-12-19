@@ -15,8 +15,8 @@ export async function GET(request: Request) {
 
     const endDay = getIstDayString();
     const endDt = new Date(`${endDay}T23:59:59.999+05:30`);
-    const startDt = new Date(endDt.getTime() - (rangeDays - 1) * 24 * 60 * 60 * 1000);
-    startDt.setUTCHours(0, 0, 0, 0);
+    const startRef = new Date(`${endDay}T00:00:00.000+05:30`);
+    const startDt = new Date(startRef.getTime() - (rangeDays - 1) * 24 * 60 * 60 * 1000);
 
     const [bills, visits, newPatientsCount, orders, expenses] = await Promise.all([
       prisma.billingRecord.findMany({
@@ -35,6 +35,7 @@ export async function GET(request: Request) {
           doctorId: true,
           diagnosis: true,
           visitedAt: true,
+          doctor: { select: { id: true, name: true } },
         },
       }),
       prisma.patient.count({
@@ -52,8 +53,9 @@ export async function GET(request: Request) {
 
     if (format === 'csv') {
       const escapeCsv = (val: string | number | null | undefined) => {
-        const str = String(val ?? '');
-        return `"${str.replace(/"/g, '""')}"`;
+        const raw = String(val ?? '');
+        const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+        return `"${safe.replace(/"/g, '""')}"`;
       };
       const lines = [
         ['Invoice', 'Date', 'Patient Code', 'Patient Name', 'Doctor', 'Subtotal', 'Discount', 'GST', 'Net Amount', 'Status', 'Mode'].join(','),
@@ -91,7 +93,7 @@ export async function GET(request: Request) {
 
     for (const b of bills) {
       totalGst += b.gstAmount;
-      const dStr = b.createdAt.toISOString().slice(0, 10);
+      const dStr = getIstDayString(b.createdAt);
       const dayEntry = dailyMap.get(dStr) ?? { day: dStr, collected: 0, visits: 0 };
       const docEntry = docStats.get(b.doctorId) ?? {
         doctorId: b.doctorId,
@@ -119,13 +121,20 @@ export async function GET(request: Request) {
     const patientVisitCounts = new Map<string, number>();
     const diagnosisCounts = new Map<string, number>();
     for (const v of visits) {
-      const dStr = v.visitedAt.toISOString().slice(0, 10);
+      const dStr = getIstDayString(v.visitedAt);
       const dayEntry = dailyMap.get(dStr) ?? { day: dStr, collected: 0, visits: 0 };
       dayEntry.visits += 1;
       dailyMap.set(dStr, dayEntry);
 
-      const docEntry = docStats.get(v.doctorId);
-      if (docEntry) docEntry.visits += 1;
+      const docEntry = docStats.get(v.doctorId) ?? {
+        doctorId: v.doctorId,
+        doctorName: v.doctor.name,
+        revenue: 0,
+        bills: 0,
+        visits: 0,
+      };
+      docEntry.visits += 1;
+      docStats.set(v.doctorId, docEntry);
 
       patientVisitCounts.set(v.patientId, (patientVisitCounts.get(v.patientId) ?? 0) + 1);
       if (v.diagnosis && v.diagnosis.trim()) {

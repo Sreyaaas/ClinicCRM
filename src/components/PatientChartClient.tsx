@@ -1614,31 +1614,42 @@ function ConsultForm({
   // WiFi drop & offline resilience: auto-drafting
   const draftKey = `nadi_rx_draft_${patient.id}`;
   const [restoredDraft, setRestoredDraft] = useState(false);
+  const draftHydratedRef = useRef(false);
 
   useEffect(() => {
-    if (initialOcrData || (seedRows && seedRows.length > 0)) return;
-    try {
-      const raw = localStorage.getItem(draftKey);
-      if (!raw) return;
-      const data = JSON.parse(raw);
-      if (data && typeof data === 'object') {
-        if (typeof data.complaint === 'string' && data.complaint) setComplaint(data.complaint);
-        if (typeof data.diagnosis === 'string' && data.diagnosis) setDiagnosis(data.diagnosis);
-        if (typeof data.notes === 'string' && data.notes) setNotes(data.notes);
-        if (data.vitals && typeof data.vitals === 'object') {
-          setVitals(data.vitals);
-          if (Object.values(data.vitals).some(Boolean)) setVitalsOpen(true);
-        }
-        if (typeof data.followUpDate === 'string' && data.followUpDate) setFollowUpDate(data.followUpDate);
-        if (typeof data.followUpReason === 'string' && data.followUpReason) setFollowUpReason(data.followUpReason);
-        if (Array.isArray(data.rows) && data.rows.length > 0) {
-          setRows(data.rows);
-        }
-        setRestoredDraft(true);
-      }
-    } catch {
-      // ignore draft parse error
+    if (initialOcrData || (seedRows && seedRows.length > 0)) {
+      draftHydratedRef.current = true;
+      return;
     }
+    const timer = window.setTimeout(() => {
+      try {
+        const raw = localStorage.getItem(draftKey);
+        if (raw) {
+          const data = JSON.parse(raw);
+          if (data && typeof data === 'object') {
+            if (typeof data.complaint === 'string' && data.complaint) setComplaint(data.complaint);
+            if (typeof data.diagnosis === 'string' && data.diagnosis) setDiagnosis(data.diagnosis);
+            if (typeof data.notes === 'string' && data.notes) setNotes(data.notes);
+            if (data.vitals && typeof data.vitals === 'object') {
+              setVitals(data.vitals);
+              if (Object.values(data.vitals).some(Boolean)) setVitalsOpen(true);
+            }
+            if (typeof data.followUpDate === 'string' && data.followUpDate) setFollowUpDate(data.followUpDate);
+            if (typeof data.followUpReason === 'string' && data.followUpReason) setFollowUpReason(data.followUpReason);
+            if (Array.isArray(data.rows) && data.rows.length > 0) {
+              setRows(data.rows);
+            }
+            setRestoredDraft(true);
+          }
+        }
+      } catch {
+        // ignore draft parse error
+      } finally {
+        draftHydratedRef.current = true;
+      }
+    }, 0);
+
+    return () => window.clearTimeout(timer);
   }, [draftKey, initialOcrData, seedRows]);
 
   useEffect(() => {
@@ -1648,9 +1659,11 @@ function ConsultForm({
       notes.trim().length > 0 ||
       Object.values(vitals).some((v) => v.trim().length > 0) ||
       followUpDate.trim().length > 0 ||
+      followUpReason.trim().length > 0 ||
       rows.some((r) => r.medicineName.trim().length > 0);
 
-    const timer = setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      if (!draftHydratedRef.current) return;
       try {
         if (hasContent) {
           localStorage.setItem(
@@ -1666,13 +1679,15 @@ function ConsultForm({
               updatedAt: Date.now(),
             })
           );
+        } else {
+          localStorage.removeItem(draftKey);
         }
       } catch {
         // quota exceeded or private window
       }
     }, 1200);
 
-    return () => clearTimeout(timer);
+    return () => window.clearTimeout(timer);
   }, [draftKey, complaint, diagnosis, notes, vitals, followUpDate, followUpReason, rows]);
 
   function discardDraft() {

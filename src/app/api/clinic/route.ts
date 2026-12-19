@@ -60,7 +60,15 @@ export async function PATCH(request: Request) {
     const body = await parseJsonBody(request, updateClinicSchema);
 
     if (isDemoUser(user)) {
-      if (body.name || body.phone || body.address || body.upiId || body.gstin || body.workingHours || body.slotDurationMin !== undefined) {
+      if (
+        body.name !== undefined ||
+        body.phone !== undefined ||
+        body.address !== undefined ||
+        body.upiId !== undefined ||
+        body.gstin !== undefined ||
+        body.workingHours !== undefined ||
+        body.slotDurationMin !== undefined
+      ) {
         throw new ApiError(
           403,
           'Demo Walkthrough Mode: Core clinic profile settings are locked in the shared demo clinic.',
